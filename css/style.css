@@ -364,3 +364,29 @@ footer {
 .comment-input {
   min-width: 180px;
 }
+/* ===== 期限切れメッセージ ===== */
+
+#expiredMessage {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background-color: rgba(0, 0, 0, 0.75);
+    color: #fff;
+    padding: 25px 30px;
+    border-radius: 10px;
+    font-size: 18px;
+    font-weight: bold;
+    text-align: center;
+    width: max-content;
+    max-width: 90vw;
+    box-sizing: border-box;
+    z-index: 9999;
+    opacity: 0;
+    transition: opacity 0.5s ease;
+    pointer-events: none;
+}
+
+#expiredMessage.show {
+    opacity: 1;
+}

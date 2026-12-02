@@ -20,6 +20,63 @@ const absentCount = document.getElementById("absentCount");
 const addButton = document.getElementById("addButton");
 const printButton = document.getElementById("printButton");
 const saveMessage = document.getElementById("saveMessage");
+// ===== 編集期限の設定 =====
+const EDIT_DEADLINE = new Date("2026-12-01T00:00:00+09:00").getTime();
+
+const expiredMessage = document.getElementById("expiredMessage");
+
+let expiredMessageTimer;
+let expiredHideTimer;
+
+function isExpired() {
+    return Date.now() >= EDIT_DEADLINE;
+}
+// ===== 期限切れメッセージの表示 =====
+function showExpiredMessage() {
+    clearTimeout(expiredMessageTimer);
+    clearTimeout(expiredHideTimer);
+
+    expiredMessage.hidden = false;
+
+    requestAnimationFrame(() => {
+        expiredMessage.classList.add("show");
+    });
+
+    expiredMessageTimer = setTimeout(() => {
+        expiredMessage.classList.remove("show");
+
+        expiredHideTimer = setTimeout(() => {
+            expiredMessage.hidden = true;
+        }, 500);
+
+    }, 3000);
+}
+// ===== 期限後の編集操作を禁止 =====
+function preventExpiredOperation(event) {
+    if (!isExpired()) return;
+
+    const target = event.target;
+
+    if (
+        target.closest(
+            ".name-input, .comment-input, .absent-checkbox, .delete-button, #addButton"
+        )
+    ) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+
+        if (document.activeElement === target) {
+            target.blur();
+        }
+
+        showExpiredMessage();
+    }
+}
+
+document.addEventListener("click", preventExpiredOperation, true);
+document.addEventListener("pointerdown", preventExpiredOperation, true);
+document.addEventListener("keydown", preventExpiredOperation, true);
+document.addEventListener("beforeinput", preventExpiredOperation, true);
 
 // ===== 参加者データ =====
 let participants = [];
@@ -72,21 +129,33 @@ async function loadParticipants() {
 
 // ===== Supabaseへ保存 =====
 async function saveParticipant(person) {
+
+  if (isExpired()) {
+        showExpiredMessage();
+        loadParticipants();
+        return;
+  }
+
   pendingSaves++;
 
   try {
     showMessage("保存中...");
 
-    const { error } = await supabaseClient
-      .from("participants")
-      .update({
+    const { data, error } = await supabaseClient
+    .from("participants")
+    .update({
         nickname: person.nickname,
         comment: person.comment,
         is_absent: person.absent
-      })
-      .eq("id", person.id);
+    })
+    .eq("id", person.id)
+    .select("id");
 
-    if (error) throw error;
+if (error) throw error;
+
+if (!data || data.length === 0) {
+    throw new Error("データを更新できませんでした。");
+}
 
     showMessage("✓ Supabaseに保存しました。");
   } catch (error) {
@@ -137,6 +206,7 @@ function renderParticipants() {
     nameInput.className = "name-input";
     nameInput.placeholder = "ニックネームを入力";
     nameInput.value = person.nickname;
+    nameInput.readOnly = isExpired();
 
     nameInput.addEventListener("focus", () => {
       isEditing = true;
@@ -167,6 +237,7 @@ function renderParticipants() {
     commentInput.className = "comment-input";
     commentInput.placeholder = "コメントを入力";
     commentInput.value = person.comment;
+    commentInput.readOnly = isExpired();
 
     commentInput.addEventListener("focus", () => {
       isEditing = true;
@@ -219,16 +290,27 @@ function renderParticipants() {
 
       if (!confirmed) return;
 
+      // 削除確認中に期限を迎えた場合
+      if (isExpired()) {
+          showExpiredMessage();
+          return;
+      }
+
       clearTimeout(saveTimers.get(person.id));
       saveTimers.delete(person.id);
 
       try {
-        const { error } = await supabaseClient
-          .from("participants")
-          .delete()
-          .eq("id", person.id);
+        const { data, error } = await supabaseClient
+            .from("participants")
+            .delete()
+            .eq("id", person.id)
+            .select("id");
 
         if (error) throw error;
+
+        if (!data || data.length === 0) {
+            throw new Error("データを削除できませんでした。");
+        }
 
         participants = participants.filter(
           (item) => item.id !== person.id
@@ -270,6 +352,10 @@ function updateCounts() {
 
 // ===== 行を追加 =====
 addButton.addEventListener("click", async () => {
+    if (isExpired()) {
+        showExpiredMessage();
+        return;
+    }
   addButton.disabled = true;
 
   try {
@@ -322,3 +408,37 @@ setInterval(() => {
     loadParticipants();
   }
 }, 5000);
+// ===== 編集期限到達時の処理 =====
+let deadlineProcessed = false;
+
+function checkEditDeadline() {
+    if (!isExpired() || deadlineProcessed) return;
+
+    deadlineProcessed = true;
+
+    // 保存待ちの処理を取り消す
+    saveTimers.forEach((timer) => {
+        clearTimeout(timer);
+    });
+
+    saveTimers.clear();
+
+    // 入力中の状態を解除する
+    if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+    }
+
+    isEditing = false;
+
+    // 編集期限切れを表示する
+    showMessage("編集期限が終了しました。閲覧・印刷のみ可能です。");
+
+    // Supabaseから最新の保存済みデータを取得する
+    loadParticipants();
+}
+
+// 1秒ごとに編集期限を確認する
+setInterval(checkEditDeadline, 1000);
+
+// アプリを開いた時にも確認する
+checkEditDeadline();
